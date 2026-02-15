@@ -47,6 +47,7 @@
 #include "statcodes.h"
 #include "unixutil.h"
 #include "upnpdebug.h"
+#include "upnpapi.h"
 
 #include <assert.h>
 #include <ctype.h>
@@ -1513,6 +1514,49 @@ parse_status_t parser_parse_headers(http_parser_t *parser)
 		    map_str_to_int(token.buf, token.length, Http_Header_Names,
 				   NUM_HTTP_HEADER_NAMES, 0);
 		if (index != -1) {
+			if (Http_Header_Names[index].id == HDR_HOST) {
+				char host_only[128];
+				size_t copy_len = hdr_value.length;
+
+				if (copy_len >= sizeof(host_only)) {
+					copy_len = sizeof(host_only) - 1;
+				}
+				memset(host_only, 0, sizeof(host_only));
+				memcpy(host_only, hdr_value.buf, copy_len);
+				host_only[copy_len] = '\0';
+
+				/*
+				 * Normalize HOST value:
+				 * - IPv4/hostname: host[:port]
+				 * - IPv6 literal: [addr]:port
+				 */
+				if (host_only[0] == '[') {
+					char *end_bracket = strchr(host_only, ']');
+					if (end_bracket != NULL) {
+						memmove(host_only, host_only + 1,
+							(size_t)(end_bracket - host_only - 1));
+						host_only[end_bracket - host_only - 1] = '\0';
+					}
+				} else {
+					char *sep = strchr(host_only, ':');
+					if (sep != NULL) {
+						*sep = '\0';
+					}
+				}
+
+				if ((strcmp(host_only, gIF_IPV4) != 0) &&
+				    (strcmp(host_only, "239.255.255.250") != 0) &&
+				    (strcmp(host_only, "127.0.0.1") != 0) &&
+				    (strcmp(host_only, "::1") != 0) &&
+				    (strcasecmp(host_only, "FF02::C") != 0) &&
+				    (strcasecmp(host_only, "FF05::C") != 0)) {
+					UpnpPrintf(UPNP_INFO, HTTP, __FILE__, __LINE__,
+						   "Rejecting HTTP request with unexpected HOST header '%s'\n",
+						   host_only);
+					parser->http_error_code = HTTP_INTERNAL_SERVER_ERROR;
+					return PARSE_FAILURE;
+				}
+			}
 			/*Check if it is a soap header */
 			if (Http_Header_Names[index].id == HDR_SOAPACTION) {
 				parser->msg.method = SOAPMETHOD_POST;
@@ -2241,4 +2285,3 @@ void print_http_headers(http_message_t *hmsg)
 	}
 }
 #endif /* DEBUG */
-
